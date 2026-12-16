@@ -1,0 +1,12 @@
+name = "kyro-booking"
+main = "src/index.js"
+compatibility_date = "2026-12-16"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "kyro-booking-db"
+database_id = "c670f12d-3f9a-43fa-b73a-6e9ad831aa94"
+
+[vars]
+DEFAULT_ORGANIZATION = "demo"
+PUBLIC_APP_URL = "https://kyro-booking.pages.dev"
