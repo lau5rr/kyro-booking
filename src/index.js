@@ -9,7 +9,7 @@ function cors(response, request) {
   const headers = new Headers(response.headers);
   headers.set("access-control-allow-origin", origin);
   headers.set("vary", "Origin");
-  headers.set("access-control-allow-methods", "GET,POST,OPTIONS");
+  headers.set("access-control-allow-methods", "GET,POST,PATCH,OPTIONS");
   headers.set("access-control-allow-headers", "content-type,authorization,x-telegram-init-data");
   return new Response(response.body, { status: response.status, headers });
 }
@@ -307,7 +307,7 @@ export default {
       const url=new URL(request.url);
       let response;
       if (url.pathname==="/health") response=json({ok:true,service:"KYRO BOOKING",version:"0.1.0"});
-      else if (url.pathname.split("/").filter(Boolean).length === 2 && /^[a-z0-9-]+$/.test(url.pathname.split("/")[1]) && url.pathname.split("/")[2] === "admin") response=new Response(adminHtml(url.pathname.split("/")[1]),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
+      else if (url.pathname.split("/").filter(Boolean).length === 2 && url.pathname.split("/")[1] === "admin" && /^[a-z0-9-]+$/.test(url.pathname.split("/")[0])) response=new Response(adminHtml(url.pathname.split("/")[0]),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
       else if (url.pathname.split("/").filter(Boolean).length === 1 && /^[a-z0-9-]+$/.test(url.pathname.split("/")[1])) response=new Response(appHtml(url.pathname.split("/")[1]),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
       else if (url.pathname==="/telegram/webhook" && request.method==="POST") response=await webhook(request,env);
       else if (url.pathname.startsWith("/api/")) {
