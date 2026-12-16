@@ -1,0 +1,204 @@
+const json = (data, status = 200) => new Response(JSON.stringify(data), {
+  status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+});
+const bad = (message, status = 400) => json({ ok: false, error: message }, status);
+const id = () => crypto.randomUUID();
+const activeStatuses = ["pending", "confirmed"];
+
+function cors(response, request) {
+  const origin = request.headers.get("Origin") || "*";
+  const headers = new Headers(response.headers);
+  headers.set("access-control-allow-origin", origin);
+  headers.set("vary", "Origin");
+  headers.set("access-control-allow-methods", "GET,POST,OPTIONS");
+  headers.set("access-control-allow-headers", "content-type,authorization,x-telegram-init-data");
+  return new Response(response.body, { status: response.status, headers });
+}
+function dateWeekday(date) {
+  return new Date(date + "T12:00:00Z").getUTCDay();
+}
+function validDate(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value + "T00:00:00Z"));
+}
+function minutes(value) {
+  const [h, m] = String(value).split(":").map(Number);
+  return h * 60 + m;
+}
+function hhmm(value) {
+  return String(Math.floor(value / 60)).padStart(2, "0") + ":" + String(value % 60).padStart(2, "0");
+}
+async function orgBySlug(db, slug) {
+  return db.prepare("SELECT * FROM organizations WHERE slug = ? AND is_active = 1").bind(slug).first();
+}
+async function telegramUser(request, env) {
+  const raw = request.headers.get("x-telegram-init-data");
+  if (!raw || !env.BOT_TOKEN) return null;
+  const params = new URLSearchParams(raw);
+  const hash = params.get("hash");
+  if (!hash) return null;
+  params.delete("hash");
+  const check = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => k + "=" + v).join("\n");
+  const secret = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(env.BOT_TOKEN));
+  const key = await crypto.subtle.importKey("raw", secret, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(check));
+  const expected = [...new Uint8Array(signature)].map(b => b.toString(16).padStart(2, "0")).join("");
+  if (expected.length !== hash.length || !crypto.subtle.timingSafeEqual) {
+    if (expected !== hash) return null;
+  } else if (!crypto.subtle.timingSafeEqual(new TextEncoder().encode(expected), new TextEncoder().encode(hash))) return null;
+  const authDate = Number(params.get("auth_date") || 0);
+  if (!authDate || Date.now() / 1000 - authDate > 86400) return null;
+  try { return JSON.parse(params.get("user") || "null"); } catch { return null; }
+}
+async function slotsFor(db, org, serviceId, specialistId, date) {
+  const service = await db.prepare("SELECT * FROM services WHERE id=? AND organization_id=? AND is_active=1").bind(serviceId, org.id).first();
+  if (!service) return [];
+  const specialist = await db.prepare("SELECT s.id FROM specialists s JOIN specialist_services ss ON ss.specialist_id=s.id WHERE s.id=? AND s.organization_id=? AND s.is_active=1 AND ss.service_id=?").bind(specialistId, org.id, serviceId).first();
+  if (!specialist) return [];
+  const weekday = dateWeekday(date);
+  const exception = await db.prepare("SELECT * FROM schedule_exceptions WHERE organization_id=? AND exception_date=? AND (specialist_id=? OR specialist_id IS NULL) ORDER BY specialist_id IS NULL LIMIT 1").bind(org.id, date, specialistId).first();
+  if (exception?.is_day_off) return [];
+  let hours;
+  if (exception && exception.start_time && exception.end_time) hours = { start_time: exception.start_time, end_time: exception.end_time };
+  else hours = await db.prepare("SELECT start_time,end_time,is_day_off FROM working_hours WHERE organization_id=? AND specialist_id=? AND weekday=?").bind(org.id, specialistId, weekday).first();
+  if (!hours || hours.is_day_off) return [];
+  const settings = await db.prepare("SELECT slot_step_minutes,min_notice_minutes FROM organization_settings WHERE organization_id=?").bind(org.id).first();
+  const step = Math.max(5, Math.min(60, settings?.slot_step_minutes || 15));
+  const duration = service.duration_minutes;
+  const breaks = await db.prepare("SELECT start_time,end_time FROM schedule_breaks WHERE organization_id=? AND (specialist_id=? OR specialist_id IS NULL) AND (weekday=? OR break_date=?)").bind(org.id, specialistId, weekday, date).all();
+  const bookings = await db.prepare("SELECT starts_at,ends_at FROM bookings WHERE organization_id=? AND specialist_id=? AND substr(starts_at,1,10)=? AND status IN ('pending','confirmed')").bind(org.id, specialistId, date).all();
+  const now = new Date();
+  const minTime = now.getTime() + (settings?.min_notice_minutes || 60) * 60000;
+  const result = [];
+  for (let start = minutes(hours.start_time); start + duration <= minutes(hours.end_time); start += step) {
+    const end = start + duration;
+    const startIso = date + "T" + hhmm(start) + ":00";
+    const endIso = date + "T" + hhmm(end) + ":00";
+    const startMs = new Date(startIso + "+03:00").getTime();
+    if (startMs < minTime) continue;
+    const overlapsBooking = (bookings.results || []).some(b => startIso < b.ends_at.slice(0,16) && endIso > b.starts_at.slice(0,16));
+    const overlapsBreak = (breaks.results || []).some(b => start < minutes(b.end_time) && end > minutes(b.start_time));
+    if (!overlapsBooking && !overlapsBreak) result.push({ start: hhmm(start), end: hhmm(end) });
+  }
+  return result;
+}
+async function handleApi(request, env, url, slug) {
+  const org = await orgBySlug(env.DB, slug);
+  if (!org) return bad("Организация не найдена", 404);
+  const path = url.pathname.split("/").slice(3).join("/");
+  if (request.method === "GET" && path === "services") {
+    const rows = await env.DB.prepare("SELECT id,name,description,duration_minutes,price_minor FROM services WHERE organization_id=? AND is_active=1 ORDER BY sort_order,name").bind(org.id).all();
+    return json({ ok:true, organization:{name:org.name,currency:org.currency}, services:rows.results });
+  }
+  if (request.method === "GET" && path === "specialists") {
+    const rows = await env.DB.prepare("SELECT id,name,bio FROM specialists WHERE organization_id=? AND is_active=1 ORDER BY sort_order,name").bind(org.id).all();
+    return json({ ok:true, specialists:rows.results });
+  }
+  if (request.method === "GET" && path === "slots") {
+    const serviceId=url.searchParams.get("service_id"), specialistId=url.searchParams.get("specialist_id"), date=url.searchParams.get("date");
+    if (!serviceId || !specialistId || !validDate(date)) return bad("Укажите услугу, специалиста и корректную дату");
+    const slots=await slotsFor(env.DB,org,serviceId,specialistId,date);
+    return json({ok:true,date,slots});
+  }
+  if (request.method === "POST" && path === "bookings") {
+    const user=await telegramUser(request,env);
+    if (!user?.id) return bad("Откройте запись из Telegram",401);
+    const body=await request.json().catch(()=>null);
+    if (!body || !body.service_id || !body.specialist_id || !validDate(body.date) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(body.time || "")) return bad("Проверьте данные записи");
+    const available=await slotsFor(env.DB,org,body.service_id,body.specialist_id,body.date);
+    if (!available.some(x=>x.start===body.time)) return bad("Это время уже занято. Выберите другое.",409);
+    const service=await env.DB.prepare("SELECT * FROM services WHERE id=? AND organization_id=?").bind(body.service_id,org.id).first();
+    const starts=body.date+"T"+body.time+":00";
+    const endDate=new Date(new Date(starts+"+03:00").getTime()+service.duration_minutes*60000);
+    const ends=body.date+"T"+hhmm(endDate.getUTCHours()*60+endDate.getUTCMinutes())+":00";
+    const customerId=id(), bookingId=id(), idem=String(body.idempotency_key || id()).slice(0,100);
+    const displayName=[user.first_name,user.last_name].filter(Boolean).join(" ") || "Клиент";
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO customers (id,organization_id,telegram_id,username,first_name,last_name) VALUES (?,?,?,?,?,?) ON CONFLICT(organization_id,telegram_id) DO UPDATE SET username=excluded.username,first_name=excluded.first_name,last_name=excluded.last_name,updated_at=datetime('now')").bind(customerId,org.id,String(user.id),user.username||null,user.first_name||null,user.last_name||null),
+      env.DB.prepare("INSERT INTO bookings (id,organization_id,customer_id,service_id,specialist_id,starts_at,ends_at,status,price_minor,idempotency_key) SELECT ?,?,?, ?,?,?,?,'confirmed',?,? WHERE NOT EXISTS (SELECT 1 FROM bookings WHERE organization_id=? AND specialist_id=? AND status IN ('pending','confirmed') AND starts_at < ? AND ends_at > ?)").bind(bookingId,org.id,customerId,body.service_id,body.specialist_id,starts,ends,service.price_minor,idem,org.id,body.specialist_id,ends,starts)
+    ]);
+    const saved=await env.DB.prepare("SELECT b.id,b.starts_at,b.ends_at,b.status,s.name service_name,sp.name specialist_name FROM bookings b JOIN services s ON s.id=b.service_id JOIN specialists sp ON sp.id=b.specialist_id WHERE b.organization_id=? AND b.idempotency_key=?").bind(org.id,idem).first();
+    if (!saved) return bad("Время только что заняли. Выберите другой слот.",409);
+    await env.DB.prepare("INSERT OR IGNORE INTO notification_jobs (id,organization_id,booking_id,kind,scheduled_at) VALUES (?,?,?,'confirmation',datetime('now'))").bind(id(),org.id,saved.id).run();
+    return json({ok:true,booking:saved});
+  }
+  if (request.method === "GET" && path === "my-bookings") {
+    const user=await telegramUser(request,env);
+    if (!user?.id) return bad("Откройте запись из Telegram",401);
+    const rows=await env.DB.prepare("SELECT b.id,b.starts_at,b.ends_at,b.status,s.name service_name,sp.name specialist_name FROM bookings b JOIN customers c ON c.id=b.customer_id JOIN services s ON s.id=b.service_id JOIN specialists sp ON sp.id=b.specialist_id WHERE b.organization_id=? AND c.telegram_id=? ORDER BY b.starts_at DESC LIMIT 50").bind(org.id,String(user.id)).all();
+    return json({ok:true,bookings:rows.results});
+  }
+  if (request.method === "POST" && path.endsWith("/cancel")) {
+    const bookingId=path.split("/")[1];
+    const user=await telegramUser(request,env);
+    if (!user?.id || !bookingId) return bad("Не удалось подтвердить пользователя",401);
+    const result=await env.DB.prepare("UPDATE bookings SET status='cancelled',updated_at=datetime('now') WHERE id=? AND organization_id=? AND status IN ('pending','confirmed') AND customer_id IN (SELECT id FROM customers WHERE organization_id=? AND telegram_id=?)").bind(bookingId,org.id,org.id,String(user.id)).run();
+    if (!result.meta.changes) return bad("Запись не найдена или уже отменена",404);
+    await env.DB.prepare("UPDATE notification_jobs SET status='cancelled' WHERE booking_id=? AND kind LIKE 'reminder_%' AND status='pending'").bind(bookingId).run();
+    return json({ok:true});
+  }
+  if (path.startsWith("admin/")) {
+    const token=request.headers.get("authorization") || "";
+    if (!env.ADMIN_API_TOKEN || token !== "Bearer "+env.ADMIN_API_TOKEN) return bad("Доступ запрещён",403);
+    if (request.method==="GET" && path==="admin/bookings") {
+      const rows=await env.DB.prepare("SELECT b.id,b.starts_at,b.ends_at,b.status,b.price_minor,c.first_name,c.last_name,c.username,c.phone,s.name service_name,sp.name specialist_name FROM bookings b JOIN customers c ON c.id=b.customer_id JOIN services s ON s.id=b.service_id JOIN specialists sp ON sp.id=b.specialist_id WHERE b.organization_id=? ORDER BY b.starts_at DESC LIMIT 200").bind(org.id).all();
+      return json({ok:true,bookings:rows.results});
+    }
+    return bad("Неизвестный административный метод",404);
+  }
+  return bad("Маршрут не найден",404);
+}
+async function telegramCall(env, method, body) {
+  if (!env.BOT_TOKEN) return;
+  return fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/"+method,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+}
+async function webhook(request, env) {
+  if (!env.BOT_TOKEN) return json({ok:false,error:"BOT_TOKEN is not configured"},503);
+  const update=await request.json().catch(()=>null);
+  const message=update?.message;
+  if (!message?.chat?.id) return json({ok:true});
+  const chatId=message.chat.id;
+  const text=message.text || "";
+  const appUrl=(env.PUBLIC_APP_URL || "https://kyro-booking.pages.dev")+"/"+(env.DEFAULT_ORGANIZATION || "demo");
+  if (text.startsWith("/start")) {
+    await telegramCall(env,"sendMessage",{chat_id:chatId,text:"KYRO BOOKING\n\nЗаписывайтесь онлайн — выберите услугу, специалиста и удобное время. Все свободные слоты актуальны.",reply_markup:{inline_keyboard:[[{text:"Открыть запись",web_app:{url:appUrl}}],[{text:"Мои записи",callback_data:"my_bookings"}]]}});
+  } else {
+    await telegramCall(env,"sendMessage",{chat_id:chatId,text:"Чтобы записаться или посмотреть свои визиты, нажмите кнопку ниже.",reply_markup:{inline_keyboard:[[{text:"Открыть запись",web_app:{url:appUrl}}]]}});
+  }
+  return json({ok:true});
+}
+export default {
+  async fetch(request, env) {
+    try {
+      if (request.method==="OPTIONS") return cors(new Response(null,{status:204}),request);
+      const url=new URL(request.url);
+      let response;
+      if (url.pathname==="/health") response=json({ok:true,service:"KYRO BOOKING",version:"0.1.0"});
+      else if (url.pathname==="/telegram/webhook" && request.method==="POST") response=await webhook(request,env);
+      else if (url.pathname.startsWith("/api/")) {
+        const parts=url.pathname.split("/");
+        const slug=parts[2];
+        response=await handleApi(request,env,url,slug);
+      } else response=bad("Not found",404);
+      return cors(response,request);
+    } catch (error) {
+      console.error("KYRO BOOKING request failed",error);
+      return json({ok:false,error:"Внутренняя ошибка сервера"},500);
+    }
+  },
+  async scheduled(event,env,ctx) {
+    const due=await env.DB.prepare("SELECT n.id,n.kind,b.starts_at,b.ends_at,b.status,c.telegram_id,o.slug FROM notification_jobs n JOIN bookings b ON b.id=n.booking_id JOIN customers c ON c.id=b.customer_id JOIN organizations o ON o.id=n.organization_id WHERE n.status='pending' AND n.scheduled_at<=datetime('now') ORDER BY n.scheduled_at LIMIT 100").all();
+    for (const job of due.results || []) {
+      if (job.status!=="confirmed" && job.kind!=="cancellation") {
+        await env.DB.prepare("UPDATE notification_jobs SET status='cancelled' WHERE id=?").bind(job.id).run();
+        continue;
+      }
+      const text=job.kind==="reminder_24h"?"Напоминаем: ваша запись уже завтра.":job.kind==="reminder_2h"?"Напоминаем: до вашей записи осталось 2 часа.":job.kind==="cancellation"?"Ваша запись отменена.":"Ваша запись подтверждена.";
+      try {
+        await telegramCall(env,"sendMessage",{chat_id:job.telegram_id,text:text+"\nВремя: "+job.starts_at.replace("T"," ").slice(0,16)});
+        await env.DB.prepare("UPDATE notification_jobs SET status='sent',sent_at=datetime('now'),attempts=attempts+1 WHERE id=?").bind(job.id).run();
+      } catch (e) {
+        await env.DB.prepare("UPDATE notification_jobs SET attempts=attempts+1,last_error=? WHERE id=?").bind(String(e).slice(0,500),job.id).run();
+      }
+    }
+  }
+};
