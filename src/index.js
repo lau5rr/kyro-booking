@@ -405,7 +405,7 @@ export default {
     for (const job of ownerDue.results || []) {
       try {
         const client=[job.first_name,job.last_name].filter(Boolean).join(" ") || job.username || "Клиент";
-        const message="НОВАЯ ЗАПИСЬ · "+job.organization_name+"\\n\\n"+job.service_name+"\\nСпециалист: "+job.specialist_name+"\\nДата и время: "+job.starts_at.replace("T"," ").slice(0,16)+"\\nКлиент: "+client+"\\nСтоимость: "+(job.price_minor/100).toLocaleString("ru-RU")+" ₽";
+        const message="НОВАЯ ЗАПИСЬ · "+job.organization_name+"\n\n"+job.service_name+"\nСпециалист: "+job.specialist_name+"\nДата и время: "+job.starts_at.replace("T"," ").slice(0,16)+"\nКлиент: "+client+"\nСтоимость: "+(job.price_minor/100).toLocaleString("ru-RU")+" ₽";
         const adminUrl=(env.PUBLIC_APP_URL || "https://kyro-booking.diniabariev.workers.dev")+"/"+job.slug+"/admin";
         await telegramCall(env,"sendMessage",{chat_id:job.recipient_telegram_id,text:message,reply_markup:{inline_keyboard:[[{text:"Открыть панель бизнеса",web_app:{url:adminUrl}}]]}});
         await env.DB.prepare("UPDATE owner_notification_jobs SET status='sent',sent_at=datetime('now'),attempts=attempts+1 WHERE id=?").bind(job.id).run();
