@@ -3,7 +3,6 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), {
 });
 const bad = (message, status = 400) => json({ ok: false, error: message }, status);
 const id = () => crypto.randomUUID();
-const activeStatuses = ["pending", "confirmed"];
 
 function cors(response, request) {
   const origin = request.headers.get("Origin") || "*";
@@ -27,6 +26,25 @@ function minutes(value) {
 function hhmm(value) {
   return String(Math.floor(value / 60)).padStart(2, "0") + ":" + String(value % 60).padStart(2, "0");
 }
+function localDateTimeToUtc(date, time, timeZone) {
+  const [year, month, day] = date.split("-").map(Number);
+  const [hour, minute] = time.split(":").map(Number);
+  let guess = Date.UTC(year, month - 1, day, hour, minute);
+  const formatter = new Intl.DateTimeFormat("en-CA", { timeZone, year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", hourCycle:"h23" });
+  for (let i = 0; i < 3; i++) {
+    const parts = Object.fromEntries(formatter.formatToParts(new Date(guess)).map(p => [p.type, p.value]));
+    const represented = Date.UTC(Number(parts.year), Number(parts.month)-1, Number(parts.day), Number(parts.hour), Number(parts.minute));
+    const desired = Date.UTC(year, month-1, day, hour, minute);
+    const delta = desired - represented;
+    if (!delta) break;
+    guess += delta;
+  }
+  return new Date(guess);
+}
+function instantToLocalTime(instant, timeZone) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone, year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", hourCycle:"h23" }).formatToParts(instant).map(x => [x.type,x.value]));
+  return { date: p.year+"-"+p.month+"-"+p.day, time: p.hour+":"+p.minute };
+}
 async function orgBySlug(db, slug) {
   return db.prepare("SELECT * FROM organizations WHERE slug = ? AND is_active = 1").bind(slug).first();
 }
@@ -38,13 +56,15 @@ async function telegramUser(request, env) {
   if (!hash) return null;
   params.delete("hash");
   const check = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => k + "=" + v).join("\n");
-  const secret = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(env.BOT_TOKEN));
+  const webAppKey = await crypto.subtle.importKey("raw", new TextEncoder().encode("WebAppData"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const secret = await crypto.subtle.sign("HMAC", webAppKey, new TextEncoder().encode(env.BOT_TOKEN));
   const key = await crypto.subtle.importKey("raw", secret, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(check));
   const expected = [...new Uint8Array(signature)].map(b => b.toString(16).padStart(2, "0")).join("");
-  if (expected.length !== hash.length || !crypto.subtle.timingSafeEqual) {
-    if (expected !== hash) return null;
-  } else if (!crypto.subtle.timingSafeEqual(new TextEncoder().encode(expected), new TextEncoder().encode(hash))) return null;
+  if (expected.length !== hash.length) return null;
+  let mismatch = 0;
+  for (let i = 0; i < expected.length; i++) mismatch |= expected.charCodeAt(i) ^ hash.charCodeAt(i);
+  if (mismatch !== 0) return null;
   const authDate = Number(params.get("auth_date") || 0);
   if (!authDate || Date.now() / 1000 - authDate > 86400) return null;
   try { return JSON.parse(params.get("user") || "null"); } catch { return null; }
@@ -73,7 +93,7 @@ async function slotsFor(db, org, serviceId, specialistId, date) {
     const end = start + duration;
     const startIso = date + "T" + hhmm(start) + ":00";
     const endIso = date + "T" + hhmm(end) + ":00";
-    const startMs = new Date(startIso + "+03:00").getTime();
+    const startMs = localDateTimeToUtc(date, hhmm(start), org.timezone || "Europe/Moscow").getTime();
     if (startMs < minTime) continue;
     const overlapsBooking = (bookings.results || []).some(b => startIso < b.ends_at.slice(0,16) && endIso > b.starts_at.slice(0,16));
     const overlapsBreak = (breaks.results || []).some(b => start < minutes(b.end_time) && end > minutes(b.start_time));
@@ -107,18 +127,25 @@ async function handleApi(request, env, url, slug) {
     const available=await slotsFor(env.DB,org,body.service_id,body.specialist_id,body.date);
     if (!available.some(x=>x.start===body.time)) return bad("Это время уже занято. Выберите другое.",409);
     const service=await env.DB.prepare("SELECT * FROM services WHERE id=? AND organization_id=?").bind(body.service_id,org.id).first();
+    const startInstant=localDateTimeToUtc(body.date,body.time,org.timezone || "Europe/Moscow");
+    const endLocal=instantToLocalTime(new Date(startInstant.getTime()+service.duration_minutes*60000),org.timezone || "Europe/Moscow");
     const starts=body.date+"T"+body.time+":00";
-    const endDate=new Date(new Date(starts+"+03:00").getTime()+service.duration_minutes*60000);
-    const ends=body.date+"T"+hhmm(endDate.getUTCHours()*60+endDate.getUTCMinutes())+":00";
+    const ends=endLocal.date+"T"+endLocal.time+":00";
     const customerId=id(), bookingId=id(), idem=String(body.idempotency_key || id()).slice(0,100);
-    const displayName=[user.first_name,user.last_name].filter(Boolean).join(" ") || "Клиент";
-    await env.DB.batch([
-      env.DB.prepare("INSERT INTO customers (id,organization_id,telegram_id,username,first_name,last_name) VALUES (?,?,?,?,?,?) ON CONFLICT(organization_id,telegram_id) DO UPDATE SET username=excluded.username,first_name=excluded.first_name,last_name=excluded.last_name,updated_at=datetime('now')").bind(customerId,org.id,String(user.id),user.username||null,user.first_name||null,user.last_name||null),
-      env.DB.prepare("INSERT INTO bookings (id,organization_id,customer_id,service_id,specialist_id,starts_at,ends_at,status,price_minor,idempotency_key) SELECT ?,?,?, ?,?,?,?,'confirmed',?,? WHERE NOT EXISTS (SELECT 1 FROM bookings WHERE organization_id=? AND specialist_id=? AND status IN ('pending','confirmed') AND starts_at < ? AND ends_at > ?)").bind(bookingId,org.id,customerId,body.service_id,body.specialist_id,starts,ends,service.price_minor,idem,org.id,body.specialist_id,ends,starts)
-    ]);
+    await env.DB.prepare("INSERT INTO customers (id,organization_id,telegram_id,username,first_name,last_name) VALUES (?,?,?,?,?,?) ON CONFLICT(organization_id,telegram_id) DO UPDATE SET username=excluded.username,first_name=excluded.first_name,last_name=excluded.last_name,updated_at=datetime('now')").bind(customerId,org.id,String(user.id),user.username||null,user.first_name||null,user.last_name||null).run();
+    const customer=await env.DB.prepare("SELECT id FROM customers WHERE organization_id=? AND telegram_id=?").bind(org.id,String(user.id)).first();
+    await env.DB.prepare("INSERT INTO bookings (id,organization_id,customer_id,service_id,specialist_id,starts_at,ends_at,status,price_minor,idempotency_key) SELECT ?,?,?,?,?,?,?,'confirmed',?,? WHERE NOT EXISTS (SELECT 1 FROM bookings WHERE organization_id=? AND specialist_id=? AND status IN ('pending','confirmed') AND starts_at < ? AND ends_at > ?)").bind(bookingId,org.id,customer.id,body.service_id,body.specialist_id,starts,ends,service.price_minor,idem,org.id,body.specialist_id,ends,starts).run();
     const saved=await env.DB.prepare("SELECT b.id,b.starts_at,b.ends_at,b.status,s.name service_name,sp.name specialist_name FROM bookings b JOIN services s ON s.id=b.service_id JOIN specialists sp ON sp.id=b.specialist_id WHERE b.organization_id=? AND b.idempotency_key=?").bind(org.id,idem).first();
     if (!saved) return bad("Время только что заняли. Выберите другой слот.",409);
-    await env.DB.prepare("INSERT OR IGNORE INTO notification_jobs (id,organization_id,booking_id,kind,scheduled_at) VALUES (?,?,?,'confirmation',datetime('now'))").bind(id(),org.id,saved.id).run();
+    const reminder24=new Date(startInstant.getTime()-24*60*60*1000);
+    const reminder2=new Date(startInstant.getTime()-2*60*60*1000);
+    const sqlDate=d=>d.toISOString().slice(0,19).replace("T"," ");
+    const jobs=[
+      env.DB.prepare("INSERT OR IGNORE INTO notification_jobs (id,organization_id,booking_id,kind,scheduled_at) VALUES (?,?,?,'confirmation',datetime('now'))").bind(id(),org.id,saved.id)
+    ];
+    if (reminder24.getTime()>Date.now()) jobs.push(env.DB.prepare("INSERT OR IGNORE INTO notification_jobs (id,organization_id,booking_id,kind,scheduled_at) VALUES (?,?,?,'reminder_24h',?)").bind(id(),org.id,saved.id,sqlDate(reminder24)));
+    if (reminder2.getTime()>Date.now()) jobs.push(env.DB.prepare("INSERT OR IGNORE INTO notification_jobs (id,organization_id,booking_id,kind,scheduled_at) VALUES (?,?,?,'reminder_2h',?)").bind(id(),org.id,saved.id,sqlDate(reminder2)));
+    await env.DB.batch(jobs);
     return json({ok:true,booking:saved});
   }
   if (request.method === "GET" && path === "my-bookings") {
@@ -186,9 +213,9 @@ export default {
     }
   },
   async scheduled(event,env,ctx) {
-    const due=await env.DB.prepare("SELECT n.id,n.kind,b.starts_at,b.ends_at,b.status,c.telegram_id,o.slug FROM notification_jobs n JOIN bookings b ON b.id=n.booking_id JOIN customers c ON c.id=b.customer_id JOIN organizations o ON o.id=n.organization_id WHERE n.status='pending' AND n.scheduled_at<=datetime('now') ORDER BY n.scheduled_at LIMIT 100").all();
+    const due=await env.DB.prepare("SELECT n.id,n.kind,b.starts_at,b.ends_at,b.status AS booking_status,c.telegram_id,o.slug FROM notification_jobs n JOIN bookings b ON b.id=n.booking_id JOIN customers c ON c.id=b.customer_id JOIN organizations o ON o.id=n.organization_id WHERE n.status='pending' AND n.scheduled_at<=datetime('now') ORDER BY n.scheduled_at LIMIT 100").all();
     for (const job of due.results || []) {
-      if (job.status!=="confirmed" && job.kind!=="cancellation") {
+      if (job.booking_status!=="confirmed" && job.kind!=="cancellation") {
         await env.DB.prepare("UPDATE notification_jobs SET status='cancelled' WHERE id=?").bind(job.id).run();
         continue;
       }
