@@ -17,7 +17,9 @@ function dateWeekday(date) {
   return new Date(date + "T12:00:00Z").getUTCDay();
 }
 function validDate(value) {
-  return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value + "T00:00:00Z"));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(value + "T00:00:00Z");
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0,10) === value;
 }
 function minutes(value) {
   const [h, m] = String(value).split(":").map(Number);
@@ -230,7 +232,7 @@ export default {
       const url=new URL(request.url);
       let response;
       if (url.pathname==="/health") response=json({ok:true,service:"KYRO BOOKING",version:"0.1.0"});
-      else if (/^\\/[a-z0-9-]+\\/?$/.test(url.pathname)) response=new Response(appHtml(url.pathname.split("/")[1]),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
+      else if (url.pathname.split("/").filter(Boolean).length === 1 && /^[a-z0-9-]+$/.test(url.pathname.split("/")[1])) response=new Response(appHtml(url.pathname.split("/")[1]),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
       else if (url.pathname==="/telegram/webhook" && request.method==="POST") response=await webhook(request,env);
       else if (url.pathname.startsWith("/api/")) {
         const parts=url.pathname.split("/");
