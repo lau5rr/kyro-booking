@@ -315,6 +315,18 @@ export default {
       if (request.method==="OPTIONS") return cors(new Response(null,{status:204}),request);
       const url=new URL(request.url);
       let response;
+      if (url.pathname==="/telegram/status" && request.method==="GET") {
+        try {
+          if (!env.BOT_TOKEN) return json({ok:false,stage:"config",message:"BOT_TOKEN отсутствует в Worker"},503);
+          if (!env.WEBHOOK_SECRET) return json({ok:false,stage:"config",message:"WEBHOOK_SECRET отсутствует в Worker"},503);
+          const me=await telegramCall(env,"getMe",{});
+          const hook=await telegramCall(env,"getWebhookInfo",{});
+          const expected="https://kyro-booking.diniabariev.workers.dev/telegram/webhook";
+          return json({ok:true,bot_username:me.result?.username||null,bot_id:me.result?.id||null,webhook_configured:hook.result?.url===expected,pending_updates:hook.result?.pending_update_count||0,last_error:hook.result?.last_error_message||null,last_error_date:hook.result?.last_error_date||null});
+        } catch(error) {
+          return json({ok:false,stage:"telegram_auth_or_api",message:String(error).slice(0,300)},502);
+        }
+      }
       if (url.pathname==="/health") response=json({ok:true,service:"KYRO BOOKING",version:"0.1.0"});
       else if (url.pathname.split("/").filter(Boolean).length === 2 && url.pathname.split("/")[1] === "admin" && /^[a-z0-9-]+$/.test(url.pathname.split("/")[0])) response=new Response(adminHtml(url.pathname.split("/")[0]),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
       else if (url.pathname.split("/").filter(Boolean).length === 1 && /^[a-z0-9-]+$/.test(url.pathname.split("/")[1])) response=new Response(appHtml(url.pathname.split("/")[1]),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
