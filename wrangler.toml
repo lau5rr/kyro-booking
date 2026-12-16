@@ -7,6 +7,9 @@ binding = "DB"
 database_name = "kyro-booking-db"
 database_id = "c670f12d-3f9a-43fa-b73a-6e9ad831aa94"
 
+[triggers]
+crons = ["*/5 * * * *"]
+
 [vars]
 DEFAULT_ORGANIZATION = "demo"
 PUBLIC_APP_URL = "https://kyro-booking.pages.dev"
