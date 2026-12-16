@@ -255,6 +255,15 @@ export default {
     }
   },
   async scheduled(event,env,ctx) {
+    if (env.BOT_TOKEN && env.WEBHOOK_SECRET) {
+      try {
+        const target="https://kyro-booking.diniabariev.workers.dev/telegram/webhook";
+        const info=await telegramCall(env,"getWebhookInfo",{});
+        if (info.result?.url !== target) await telegramCall(env,"setWebhook",{url:target,secret_token:env.WEBHOOK_SECRET,allowed_updates:["message"]});
+      } catch (error) {
+        console.error("Telegram webhook registration failed",error);
+      }
+    }
     const due=await env.DB.prepare("SELECT n.id,n.kind,b.starts_at,b.ends_at,b.status AS booking_status,c.telegram_id,o.slug FROM notification_jobs n JOIN bookings b ON b.id=n.booking_id JOIN customers c ON c.id=b.customer_id JOIN organizations o ON o.id=n.organization_id WHERE n.status='pending' AND n.scheduled_at<=datetime('now') ORDER BY n.scheduled_at LIMIT 100").all();
     for (const job of due.results || []) {
       if (job.booking_status!=="confirmed" && job.kind!=="cancellation") {
