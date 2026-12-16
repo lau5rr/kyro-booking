@@ -361,6 +361,7 @@ export default {
     try {
       if (request.method==="OPTIONS") return cors(new Response(null,{status:204}),request);
       const url=new URL(request.url);
+      const pathParts=url.pathname.split("/").filter(Boolean);
       let response;
       if (url.pathname==="/telegram/status" && request.method==="GET") {
         try {
@@ -375,8 +376,8 @@ export default {
         }
       }
       if (url.pathname==="/health") response=json({ok:true,service:"KYRO BOOKING",version:"0.1.0"});
-      else if (url.pathname.split("/").filter(Boolean).length === 2 && url.pathname.split("/")[1] === "admin" && /^[a-z0-9-]+$/.test(url.pathname.split("/")[0])) response=new Response(adminHtml(url.pathname.split("/")[0]),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
-      else if (url.pathname.split("/").filter(Boolean).length === 1 && /^[a-z0-9-]+$/.test(url.pathname.split("/")[1])) response=new Response(appHtml(url.pathname.split("/")[1]),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
+      else if (pathParts.length === 2 && pathParts[1] === "admin" && /^[a-z0-9-]+$/.test(pathParts[0])) response=new Response(adminHtml(pathParts[0]),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
+      else if (pathParts.length === 1 && /^[a-z0-9-]+$/.test(pathParts[0])) response=new Response(appHtml(pathParts[0]),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
       else if (url.pathname==="/telegram/webhook" && request.method==="POST") response=await webhook(request,env);
       else if (url.pathname.startsWith("/api/")) {
         const parts=url.pathname.split("/");
