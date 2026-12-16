@@ -327,6 +327,8 @@ export default {
         const target="https://kyro-booking.diniabariev.workers.dev/telegram/webhook";
         const info=await telegramCall(env,"getWebhookInfo",{});
         if (info.result?.url !== target) await telegramCall(env,"setWebhook",{url:target,secret_token:env.WEBHOOK_SECRET,allowed_updates:["message"]});
+        await telegramCall(env,"setChatMenuButton",{menu_button:{type:"web_app",text:"Записаться",web_app:{url:(env.PUBLIC_APP_URL || "https://kyro-booking.diniabariev.workers.dev")+"/"+(env.DEFAULT_ORGANIZATION || "demo")}}});
+        await telegramCall(env,"setMyCommands",{commands:[{command:"start",description:"Открыть онлайн-запись"},{command:"bookings",description:"Мои записи"}]});
       } catch (error) {
         console.error("Telegram webhook registration failed",error);
       }
