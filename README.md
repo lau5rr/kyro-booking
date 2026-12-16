@@ -36,10 +36,13 @@
 
 ## Telegram
 
-После деплоя установить webhook:
+Добавь `BOT_TOKEN` и собственный `WEBHOOK_SECRET` как Worker Secrets. Для `setWebhook` используй то же значение `WEBHOOK_SECRET`, что сохранено в Cloudflare.
+
+После настройки установить webhook:
 ```bash
 curl -X POST "https://api.telegram.org/bot$BOT_TOKEN/setWebhook" \
-  -d "url=https://YOUR-WORKER.workers.dev/telegram/webhook"
+  -d "url=https://kyro-booking.diniabariev.workers.dev/telegram/webhook" \\
+  -d "secret_token=$WEBHOOK_SECRET"
 ```
 
 У BotFather нужно создать бота и включить Mini App. В текущем деплое интерфейс доступен по адресу `https://kyro-booking.diniabariev.workers.dev/demo`. Для webhook используй `WEBHOOK_SECRET` как `secret_token` при вызове `setWebhook` и сохрани тот же секрет в Cloudflare. Worker уже имеет Cron Trigger раз в 5 минут.
