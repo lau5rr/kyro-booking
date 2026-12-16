@@ -227,9 +227,51 @@ async function handleApi(request, env, url, slug) {
   if (path.startsWith("admin/")) {
     const token=request.headers.get("authorization") || "";
     if (!env.ADMIN_API_TOKEN || token !== "Bearer "+env.ADMIN_API_TOKEN) return bad("Доступ запрещён",403);
-    if (request.method==="GET" && path==="admin/bookings") {
+    const adminPath=path.slice(6);
+    if (request.method==="GET" && adminPath==="bookings") {
       const rows=await env.DB.prepare("SELECT b.id,b.starts_at,b.ends_at,b.status,b.price_minor,c.first_name,c.last_name,c.username,c.phone,s.name service_name,sp.name specialist_name FROM bookings b JOIN customers c ON c.id=b.customer_id JOIN services s ON s.id=b.service_id JOIN specialists sp ON sp.id=b.specialist_id WHERE b.organization_id=? ORDER BY b.starts_at DESC LIMIT 200").bind(org.id).all();
       return json({ok:true,bookings:rows.results});
+    }
+    if (request.method==="GET" && adminPath==="services") {
+      const rows=await env.DB.prepare("SELECT id,name,description,duration_minutes,price_minor,is_active FROM services WHERE organization_id=? ORDER BY sort_order,name").bind(org.id).all();
+      return json({ok:true,services:rows.results});
+    }
+    if (request.method==="GET" && adminPath==="specialists") {
+      const rows=await env.DB.prepare("SELECT id,name,bio,is_active FROM specialists WHERE organization_id=? ORDER BY sort_order,name").bind(org.id).all();
+      return json({ok:true,specialists:rows.results});
+    }
+    if (request.method==="POST" && adminPath==="services") {
+      const body=await request.json().catch(()=>null);
+      if (!body || typeof body.name!=="string" || !body.name.trim() || body.name.length>100 || !Number.isInteger(body.duration_minutes) || body.duration_minutes<5 || body.duration_minutes>1440 || !Number.isInteger(body.price_minor) || body.price_minor<0 || body.price_minor>100000000) return bad("Проверьте название, длительность и цену");
+      const serviceId=id();
+      await env.DB.prepare("INSERT INTO services (id,organization_id,name,duration_minutes,price_minor) VALUES (?,?,?,?,?)").bind(serviceId,org.id,body.name.trim(),body.duration_minutes,body.price_minor).run();
+      const active=await env.DB.prepare("SELECT id FROM specialists WHERE organization_id=? AND is_active=1").bind(org.id).all();
+      if (active.results.length) await env.DB.batch(active.results.map(x=>env.DB.prepare("INSERT OR IGNORE INTO specialist_services (specialist_id,service_id) VALUES (?,?)").bind(x.id,serviceId)));
+      await env.DB.prepare("INSERT INTO audit_log (organization_id,action,entity_type,entity_id) VALUES (?,'create','service',?)").bind(org.id,serviceId).run();
+      return json({ok:true,id:serviceId},201);
+    }
+    if (request.method==="POST" && adminPath==="specialists") {
+      const body=await request.json().catch(()=>null);
+      if (!body || typeof body.name!=="string" || !body.name.trim() || body.name.length>100 || (body.bio && body.bio.length>300)) return bad("Проверьте имя и описание специалиста");
+      const specialistId=id();
+      await env.DB.prepare("INSERT INTO specialists (id,organization_id,name,bio) VALUES (?,?,?,?)").bind(specialistId,org.id,body.name.trim(),body.bio||null).run();
+      const active=await env.DB.prepare("SELECT id FROM services WHERE organization_id=? AND is_active=1").bind(org.id).all();
+      if (active.results.length) await env.DB.batch(active.results.map(x=>env.DB.prepare("INSERT OR IGNORE INTO specialist_services (specialist_id,service_id) VALUES (?,?)").bind(specialistId,x.id)));
+      const hours=[];
+      for (let weekday=1;weekday<=6;weekday++) hours.push(env.DB.prepare("INSERT INTO working_hours (organization_id,specialist_id,weekday,start_time,end_time,is_day_off) VALUES (?,?,?,'10:00','19:00',0)").bind(org.id,specialistId,weekday));
+      hours.push(env.DB.prepare("INSERT INTO working_hours (organization_id,specialist_id,weekday,start_time,end_time,is_day_off) VALUES (?,?,0,'10:00','19:00',1)").bind(org.id,specialistId));
+      await env.DB.batch(hours);
+      await env.DB.prepare("INSERT INTO audit_log (organization_id,action,entity_type,entity_id) VALUES (?,'create','specialist',?)").bind(org.id,specialistId).run();
+      return json({ok:true,id:specialistId},201);
+    }
+    if (request.method==="PATCH" && /^bookings\/[a-zA-Z0-9_-]+\/status$/.test(adminPath)) {
+      const bookingId=adminPath.split("/")[1], body=await request.json().catch(()=>null);
+      if (!body || !["confirmed","completed","cancelled","no_show"].includes(body.status)) return bad("Недопустимый статус");
+      const result=await env.DB.prepare("UPDATE bookings SET status=?,updated_at=datetime('now') WHERE id=? AND organization_id=?").bind(body.status,bookingId,org.id).run();
+      if (!result.meta.changes) return bad("Запись не найдена",404);
+      if (body.status==="cancelled") await env.DB.prepare("UPDATE notification_jobs SET status='cancelled' WHERE booking_id=? AND kind LIKE 'reminder_%' AND status='pending'").bind(bookingId).run();
+      await env.DB.prepare("INSERT INTO audit_log (organization_id,action,entity_type,entity_id,details_json) VALUES (?,'status','booking',?,?)").bind(org.id,bookingId,JSON.stringify({status:body.status})).run();
+      return json({ok:true});
     }
     return bad("Неизвестный административный метод",404);
   }
