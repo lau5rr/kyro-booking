@@ -228,6 +228,15 @@ async function handleApi(request, env, url, slug) {
     const token=request.headers.get("authorization") || "";
     if (!env.ADMIN_API_TOKEN || token !== "Bearer "+env.ADMIN_API_TOKEN) return bad("Доступ запрещён",403);
     const adminPath=path.slice(6);
+    if (request.method==="GET" && adminPath==="telegram-check") {
+      try {
+        const me=await telegramCall(env,"getMe",{});
+        const hook=await telegramCall(env,"getWebhookInfo",{});
+        return json({ok:true,bot:{id:me.result.id,username:me.result.username},webhook:{url:hook.result.url||"",has_custom_certificate:!!hook.result.has_custom_certificate,pending_update_count:hook.result.pending_update_count||0,last_error_date:hook.result.last_error_date||null,last_error_message:hook.result.last_error_message||null}});
+      } catch (error) {
+        return json({ok:false,error:"Telegram API rejected BOT_TOKEN or is unavailable",detail:String(error).slice(0,240)},502);
+      }
+    }
     if (request.method==="GET" && adminPath==="bookings") {
       const rows=await env.DB.prepare("SELECT b.id,b.starts_at,b.ends_at,b.status,b.price_minor,c.first_name,c.last_name,c.username,c.phone,s.name service_name,sp.name specialist_name FROM bookings b JOIN customers c ON c.id=b.customer_id JOIN services s ON s.id=b.service_id JOIN specialists sp ON sp.id=b.specialist_id WHERE b.organization_id=? ORDER BY b.starts_at DESC LIMIT 200").bind(org.id).all();
       return json({ok:true,bookings:rows.results});
