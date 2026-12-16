@@ -166,8 +166,8 @@ async function handleApi(request, env, url, slug) {
     const customerId=id(), bookingId=id(), idem=String(body.idempotency_key || id()).slice(0,100);
     await env.DB.prepare("INSERT INTO customers (id,organization_id,telegram_id,username,first_name,last_name) VALUES (?,?,?,?,?,?) ON CONFLICT(organization_id,telegram_id) DO UPDATE SET username=excluded.username,first_name=excluded.first_name,last_name=excluded.last_name,updated_at=datetime('now')").bind(customerId,org.id,String(user.id),user.username||null,user.first_name||null,user.last_name||null).run();
     const customer=await env.DB.prepare("SELECT id FROM customers WHERE organization_id=? AND telegram_id=?").bind(org.id,String(user.id)).first();
-    await env.DB.prepare("INSERT INTO bookings (id,organization_id,customer_id,service_id,specialist_id,starts_at,ends_at,status,price_minor,idempotency_key) SELECT ?,?,?,?,?,?,?,'confirmed',?,? WHERE NOT EXISTS (SELECT 1 FROM bookings WHERE organization_id=? AND specialist_id=? AND status IN ('pending','confirmed') AND starts_at < ? AND ends_at > ?)").bind(bookingId,org.id,customer.id,body.service_id,body.specialist_id,starts,ends,service.price_minor,idem,org.id,body.specialist_id,ends,starts).run();
-    const saved=await env.DB.prepare("SELECT b.id,b.starts_at,b.ends_at,b.status,s.name service_name,sp.name specialist_name FROM bookings b JOIN services s ON s.id=b.service_id JOIN specialists sp ON sp.id=b.specialist_id WHERE b.organization_id=? AND b.idempotency_key=?").bind(org.id,idem).first();
+    await env.DB.prepare("INSERT OR IGNORE INTO bookings (id,organization_id,customer_id,service_id,specialist_id,starts_at,ends_at,status,price_minor,idempotency_key) SELECT ?,?,?,?,?,?,?,'confirmed',?,? WHERE NOT EXISTS (SELECT 1 FROM bookings WHERE organization_id=? AND specialist_id=? AND status IN ('pending','confirmed') AND starts_at < ? AND ends_at > ?)").bind(bookingId,org.id,customer.id,body.service_id,body.specialist_id,starts,ends,service.price_minor,idem,org.id,body.specialist_id,ends,starts).run();
+    const saved=await env.DB.prepare("SELECT b.id,b.starts_at,b.ends_at,b.status,s.name service_name,sp.name specialist_name FROM bookings b JOIN services s ON s.id=b.service_id JOIN specialists sp ON sp.id=b.specialist_id WHERE b.organization_id=? AND b.idempotency_key=? AND b.customer_id=?").bind(org.id,idem,customer.id).first();
     if (!saved) return bad("Время только что заняли. Выберите другой слот.",409);
     const reminder24=new Date(startInstant.getTime()-24*60*60*1000);
     const reminder2=new Date(startInstant.getTime()-2*60*60*1000);
@@ -208,10 +208,14 @@ async function handleApi(request, env, url, slug) {
 }
 async function telegramCall(env, method, body) {
   if (!env.BOT_TOKEN) return;
-  return fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/"+method,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+  const response=await fetch("https://api.telegram.org/bot"+env.BOT_TOKEN+"/"+method,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+  const result=await response.json().catch(()=>({ok:false,description:"Invalid Telegram response"}));
+  if (!response.ok || !result.ok) throw new Error(result.description || "Telegram API request failed");
+  return result;
 }
 async function webhook(request, env) {
-  if (!env.BOT_TOKEN) return json({ok:false,error:"BOT_TOKEN is not configured"},503);
+  if (!env.BOT_TOKEN || !env.WEBHOOK_SECRET) return json({ok:false,error:"Bot secrets are not configured"},503);
+  if (request.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.WEBHOOK_SECRET) return bad("Forbidden",403);
   const update=await request.json().catch(()=>null);
   const message=update?.message;
   if (!message?.chat?.id) return json({ok:true});
@@ -219,7 +223,7 @@ async function webhook(request, env) {
   const text=message.text || "";
   const appUrl=(env.PUBLIC_APP_URL || "https://kyro-booking.pages.dev")+"/"+(env.DEFAULT_ORGANIZATION || "demo");
   if (text.startsWith("/start")) {
-    await telegramCall(env,"sendMessage",{chat_id:chatId,text:"KYRO BOOKING\n\nЗаписывайтесь онлайн — выберите услугу, специалиста и удобное время. Все свободные слоты актуальны.",reply_markup:{inline_keyboard:[[{text:"Открыть запись",web_app:{url:appUrl}}],[{text:"Мои записи",callback_data:"my_bookings"}]]}});
+    await telegramCall(env,"sendMessage",{chat_id:chatId,text:"KYRO BOOKING\n\nЗаписывайтесь онлайн — выберите услугу, специалиста и удобное время. Все свободные слоты актуальны.",reply_markup:{inline_keyboard:[[{text:"Открыть запись",web_app:{url:appUrl}}]]}});
   } else {
     await telegramCall(env,"sendMessage",{chat_id:chatId,text:"Чтобы записаться или посмотреть свои визиты, нажмите кнопку ниже.",reply_markup:{inline_keyboard:[[{text:"Открыть запись",web_app:{url:appUrl}}]]}});
   }
