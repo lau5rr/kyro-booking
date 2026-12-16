@@ -107,6 +107,10 @@ async function slotsFor(db, org, serviceId, specialistId, date) {
   }
   return result;
 }
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
 function adminHtml(slug) {
 return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#111315"><title>KYRO / Admin</title>
 <style>
@@ -115,17 +119,22 @@ return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="v
 <section id="login" class="panel"><h2>Вход администратора</h2><p class="muted">Введите административный ключ организации.</p><input id="token" class="field" type="password" placeholder="ADMIN_API_TOKEN" autocomplete="current-password"><button id="enter" class="btn primary">Войти</button><div id="loginError" class="muted"></div></section>
 <div id="app" class="hidden">
 <div class="grid"><div class="panel"><div class="muted">Всего записей</div><div id="total" class="stat">—</div></div><div class="panel"><div class="muted">Подтверждено</div><div id="confirmed" class="stat">—</div></div><div class="panel"><div class="muted">Завершено</div><div id="completed" class="stat">—</div></div><div class="panel"><div class="muted">Выручка завершённых</div><div id="revenue" class="stat">—</div></div></div>
+<section class="panel"><h2>Подключение владельца</h2><p class="muted">Подключите Telegram владельца, чтобы получать новые записи прямо в личные сообщения бота.</p><button id="connectOwner" class="btn primary">Создать ссылку подключения</button><div id="ownerLink" class="notice"></div></section>
 <div class="panel"><div class="row"><h2>Записи</h2><select id="filter" class="field" style="max-width:190px;margin:0"><option value="">Все статусы</option><option>confirmed</option><option>completed</option><option>cancelled</option><option>no_show</option></select><button id="refresh" class="btn">Обновить</button></div><div id="bookings" class="notice">Загрузка…</div></div>
 <div class="grid"><section class="panel"><h2>Добавить услугу</h2><input id="serviceName" class="field" placeholder="Название"><div class="row"><input id="serviceDuration" class="field" type="number" min="5" max="1440" value="60" placeholder="Минуты"><input id="servicePrice" class="field" type="number" min="0" value="1500" placeholder="Цена ₽"></div><button id="addService" class="btn primary">Добавить услугу</button><div id="serviceList" class="notice"></div></section>
 <section class="panel"><h2>Добавить специалиста</h2><input id="specialistName" class="field" placeholder="Имя специалиста"><input id="specialistBio" class="field" placeholder="Описание (необязательно)"><button id="addSpecialist" class="btn primary">Добавить специалиста</button><div id="specialistList" class="notice"></div></section></div>
 <div class="row"><a class="muted" href="/${slug}">Открыть клиентскую запись</a><button id="logout" class="btn">Выйти</button></div>
 </div></main><script>
 const ORG=${JSON.stringify(slug)},$=id=>document.getElementById(id);let token="";
-async function api(path,options={}){const r=await fetch("/api/"+ORG+"/admin/"+path,{method:options.method||"GET",headers:{"content-type":"application/json","authorization":"Bearer "+token},body:options.body?JSON.stringify(options.body):undefined});const d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||"Ошибка запроса");return d}
+const tg=window.Telegram&&window.Telegram.WebApp,initData=tg?tg.initData:"";if(tg){tg.ready();tg.expand();try{tg.setHeaderColor("#111315");tg.setBackgroundColor("#111315")}catch(e){}}
+async function api(path,options={}){const r=await fetch("/api/"+ORG+"/admin/"+path,{method:options.method||"GET",headers:{"content-type":"application/json","authorization":token?"Bearer "+token:"","x-telegram-init-data":initData},body:options.body?JSON.stringify(options.body):undefined});const d=await r.json();if(!r.ok||!d.ok)throw Error(d.error||"Ошибка запроса");return d}
 function money(n){return (n/100).toLocaleString("ru-RU")+" ₽"}
 async function load(){try{const [b,s,p]=await Promise.all([api("bookings"),api("services"),api("specialists")]);const all=b.bookings; $("total").textContent=all.length;$("confirmed").textContent=all.filter(x=>x.status==="confirmed").length;$("completed").textContent=all.filter(x=>x.status==="completed").length;$("revenue").textContent=money(all.filter(x=>x.status==="completed").reduce((a,x)=>a+x.price_minor,0));const filter=$("filter").value,shown=all.filter(x=>!filter||x.status===filter);$("bookings").innerHTML="";if(!shown.length)$("bookings").textContent="Записей пока нет.";shown.forEach(x=>{const el=document.createElement("div");el.className="booking";const info=document.createElement("div"),strong=document.createElement("strong"),detail=document.createElement("div");strong.textContent=x.service_name+" · "+x.specialist_name;detail.className="muted";detail.textContent=x.starts_at.replace("T"," ").slice(0,16)+" · "+[x.first_name,x.last_name].filter(Boolean).join(" ")+" · "+money(x.price_minor)+" · "+x.status;info.append(strong,detail);const actions=document.createElement("div");actions.className="row";if(["confirmed","pending"].includes(x.status)){const complete=document.createElement("button");complete.className="btn";complete.textContent="Завершить";complete.onclick=()=>status(x.id,"completed");const absent=document.createElement("button");absent.className="btn";absent.textContent="Неявка";absent.onclick=()=>status(x.id,"no_show");actions.append(complete,absent)}el.append(info,actions);$("bookings").append(el)});$("serviceList").innerHTML="";s.services.forEach(x=>{const line=document.createElement("div");line.textContent=x.name+" · "+x.duration_minutes+" мин · "+money(x.price_minor);$("serviceList").append(line)});$("specialistList").innerHTML="";p.specialists.forEach(x=>{const line=document.createElement("div");line.textContent=x.name;$("specialistList").append(line)})}catch(e){$("bookings").textContent=e.message}}
 async function status(id,value){try{await api("bookings/"+encodeURIComponent(id)+"/status",{method:"PATCH",body:{status:value}});await load()}catch(e){alert(e.message)}}
-$("enter").onclick=async()=>{token=$("token").value.trim();try{await api("bookings");$("login").classList.add("hidden");$("app").classList.remove("hidden");load()}catch(e){$("loginError").textContent=e.message;token=""}};
+async function enterPanel(){try{await api("bookings");$("login").classList.add("hidden");$("app").classList.remove("hidden");load()}catch(e){$("loginError").textContent=e.message}}
+$("enter").onclick=async()=>{token=$("token").value.trim();await enterPanel()};
+if(initData)enterPanel();
+$("connectOwner").onclick=async()=>{const b=$("connectOwner");b.disabled=true;try{const r=await api("telegram-connect",{method:"POST"});$("ownerLink").innerHTML="";const a=document.createElement("a");a.href=r.link;a.textContent="Открыть ссылку подключения в Telegram";a.target="_blank";a.rel="noopener";$("ownerLink").append(a);const p=document.createElement("p");p.textContent="Ссылка действует 15 минут и используется один раз.";$("ownerLink").append(p)}catch(e){$("ownerLink").textContent=e.message}finally{b.disabled=false}};
 $("refresh").onclick=load;$("filter").onchange=load;$("logout").onclick=()=>{token="";$("token").value="";$("app").classList.add("hidden");$("login").classList.remove("hidden")};
 $("addService").onclick=async()=>{try{await api("services",{method:"POST",body:{name:$("serviceName").value.trim(),duration_minutes:Number($("serviceDuration").value),price_minor:Math.round(Number($("servicePrice").value)*100)}});$("serviceName").value="";await load()}catch(e){alert(e.message)}};
 $("addSpecialist").onclick=async()=>{try{await api("specialists",{method:"POST",body:{name:$("specialistName").value.trim(),bio:$("specialistBio").value.trim()}});$("specialistName").value="";$("specialistBio").value="";await load()}catch(e){alert(e.message)}};
@@ -207,6 +216,8 @@ async function handleApi(request, env, url, slug) {
     if (reminder24.getTime()>Date.now()) jobs.push(env.DB.prepare("INSERT OR IGNORE INTO notification_jobs (id,organization_id,booking_id,kind,scheduled_at) VALUES (?,?,?,'reminder_24h',?)").bind(id(),org.id,saved.id,sqlDate(reminder24)));
     if (reminder2.getTime()>Date.now()) jobs.push(env.DB.prepare("INSERT OR IGNORE INTO notification_jobs (id,organization_id,booking_id,kind,scheduled_at) VALUES (?,?,?,'reminder_2h',?)").bind(id(),org.id,saved.id,sqlDate(reminder2)));
     await env.DB.batch(jobs);
+    const owners=await env.DB.prepare("SELECT telegram_id FROM admins WHERE organization_id=? AND role='owner'").bind(org.id).all();
+    if (owners.results.length) await env.DB.batch(owners.results.map(owner=>env.DB.prepare("INSERT INTO owner_notification_jobs (id,organization_id,booking_id,recipient_telegram_id,scheduled_at) VALUES (?,?,?,?,datetime('now'))").bind(id(),org.id,saved.id,owner.telegram_id)));
     return json({ok:true,booking:saved});
   }
   if (request.method === "GET" && path === "my-bookings") {
@@ -226,8 +237,23 @@ async function handleApi(request, env, url, slug) {
   }
   if (path.startsWith("admin/")) {
     const token=request.headers.get("authorization") || "";
-    if (!env.ADMIN_API_TOKEN || token !== "Bearer "+env.ADMIN_API_TOKEN) return bad("Доступ запрещён",403);
+    let allowed=!!env.ADMIN_API_TOKEN && token === "Bearer "+env.ADMIN_API_TOKEN;
+    if (!allowed) {
+      const actor=await telegramUser(request,env);
+      if (actor?.id) {
+        const member=await env.DB.prepare("SELECT role FROM admins WHERE organization_id=? AND telegram_id=?").bind(org.id,String(actor.id)).first();
+        allowed=!!member;
+      }
+    }
+    if (!allowed) return bad("Доступ запрещён: подключите Telegram владельца",403);
     const adminPath=path.slice(6);
+    if (request.method==="POST" && adminPath==="telegram-connect") {
+      const raw=[...crypto.getRandomValues(new Uint8Array(24))].map(b=>b.toString(16).padStart(2,"0")).join("");
+      const tokenHash=await sha256Hex(raw);
+      await env.DB.prepare("INSERT INTO owner_connect_tokens (token_hash,organization_id,expires_at) VALUES (?,?,datetime('now','+15 minutes'))").bind(tokenHash,org.id).run();
+      const me=await telegramCall(env,"getMe",{});
+      return json({ok:true,link:"https://t.me/"+me.result.username+"?start=owner_"+raw});
+    }
     if (request.method==="GET" && adminPath==="telegram-check") {
       try {
         const me=await telegramCall(env,"getMe",{});
@@ -301,7 +327,28 @@ async function webhook(request, env) {
   if (!message?.chat?.id) return json({ok:true});
   const chatId=message.chat.id;
   const text=message.text || "";
-  const appUrl=(env.PUBLIC_APP_URL || "https://kyro-booking.pages.dev")+"/"+(env.DEFAULT_ORGANIZATION || "demo");
+  const appUrl=(env.PUBLIC_APP_URL || "https://kyro-booking.diniabariev.workers.dev")+"/"+(env.DEFAULT_ORGANIZATION || "demo");
+  if (text.startsWith("/start owner_")) {
+    const raw=text.split(/\\s+/)[1]?.replace(/^owner_/,"") || "";
+    if (!/^[a-f0-9]{48}$/.test(raw)) {
+      await telegramCall(env,"sendMessage",{chat_id:chatId,text:"Ссылка подключения некорректна или устарела. Попросите администратора создать новую."});
+      return json({ok:true});
+    }
+    const tokenHash=await sha256Hex(raw);
+    const link=await env.DB.prepare("SELECT organization_id FROM owner_connect_tokens WHERE token_hash=? AND used_at IS NULL AND expires_at>datetime('now')").bind(tokenHash).first();
+    if (!link) {
+      await telegramCall(env,"sendMessage",{chat_id:chatId,text:"Ссылка подключения уже использована или истекла. Создайте новую в панели KYRO."});
+      return json({ok:true});
+    }
+    await env.DB.batch([
+      env.DB.prepare("INSERT OR IGNORE INTO admins (organization_id,telegram_id,role) VALUES (?,?,'owner')").bind(link.organization_id,String(chatId)),
+      env.DB.prepare("UPDATE owner_connect_tokens SET used_at=datetime('now') WHERE token_hash=? AND used_at IS NULL").bind(tokenHash)
+    ]);
+    const orgRow=await env.DB.prepare("SELECT slug,name FROM organizations WHERE id=?").bind(link.organization_id).first();
+    const adminUrl=(env.PUBLIC_APP_URL || "https://kyro-booking.diniabariev.workers.dev")+"/"+orgRow.slug+"/admin";
+    await telegramCall(env,"sendMessage",{chat_id:chatId,text:"Telegram подключён к "+orgRow.name+". Теперь сюда будут приходить уведомления о новых записях.",reply_markup:{inline_keyboard:[[{text:"Открыть панель бизнеса",web_app:{url:adminUrl}}]]}});
+    return json({ok:true});
+  }
   if (text.startsWith("/start")) {
     await telegramCall(env,"sendMessage",{chat_id:chatId,text:"KYRO BOOKING\n\nЗаписывайтесь онлайн — выберите услугу, специалиста и удобное время. Все свободные слоты актуальны.",reply_markup:{inline_keyboard:[[{text:"Открыть запись",web_app:{url:appUrl}}]]}});
   } else {
@@ -352,6 +399,18 @@ export default {
         await telegramCall(env,"setMyCommands",{commands:[{command:"start",description:"Открыть онлайн-запись"},{command:"bookings",description:"Мои записи"}]});
       } catch (error) {
         console.error("Telegram webhook registration failed",error);
+      }
+    }
+    const ownerDue=await env.DB.prepare("SELECT n.id,n.recipient_telegram_id,b.starts_at,b.price_minor,c.first_name,c.last_name,c.username,s.name service_name,sp.name specialist_name,o.name organization_name,o.slug FROM owner_notification_jobs n JOIN bookings b ON b.id=n.booking_id JOIN customers c ON c.id=b.customer_id JOIN services s ON s.id=b.service_id JOIN specialists sp ON sp.id=b.specialist_id JOIN organizations o ON o.id=n.organization_id WHERE n.status='pending' AND n.scheduled_at<=datetime('now') ORDER BY n.scheduled_at LIMIT 100").all();
+    for (const job of ownerDue.results || []) {
+      try {
+        const client=[job.first_name,job.last_name].filter(Boolean).join(" ") || job.username || "Клиент";
+        const message="НОВАЯ ЗАПИСЬ · "+job.organization_name+"\\n\\n"+job.service_name+"\\nСпециалист: "+job.specialist_name+"\\nДата и время: "+job.starts_at.replace("T"," ").slice(0,16)+"\\nКлиент: "+client+"\\nСтоимость: "+(job.price_minor/100).toLocaleString("ru-RU")+" ₽";
+        const adminUrl=(env.PUBLIC_APP_URL || "https://kyro-booking.diniabariev.workers.dev")+"/"+job.slug+"/admin";
+        await telegramCall(env,"sendMessage",{chat_id:job.recipient_telegram_id,text:message,reply_markup:{inline_keyboard:[[{text:"Открыть панель бизнеса",web_app:{url:adminUrl}}]]}});
+        await env.DB.prepare("UPDATE owner_notification_jobs SET status='sent',sent_at=datetime('now'),attempts=attempts+1 WHERE id=?").bind(job.id).run();
+      } catch(e) {
+        await env.DB.prepare("UPDATE owner_notification_jobs SET attempts=attempts+1,last_error=? WHERE id=?").bind(String(e).slice(0,500),job.id).run();
       }
     }
     const due=await env.DB.prepare("SELECT n.id,n.kind,b.starts_at,b.ends_at,b.status AS booking_status,c.telegram_id,o.slug FROM notification_jobs n JOIN bookings b ON b.id=n.booking_id JOIN customers c ON c.id=b.customer_id JOIN organizations o ON o.id=n.organization_id WHERE n.status='pending' AND n.scheduled_at<=datetime('now') ORDER BY n.scheduled_at LIMIT 100").all();
