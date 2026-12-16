@@ -1,0 +1,8 @@
+INSERT OR IGNORE INTO organizations (id,slug,name,timezone,currency,description) VALUES ('org_demo','demo','KYRO Demo Studio','Europe/Moscow','RUB','Демонстрационная организация KYRO BOOKING');
+INSERT OR IGNORE INTO organization_settings (organization_id) VALUES ('org_demo');
+INSERT OR IGNORE INTO services (id,organization_id,name,description,duration_minutes,price_minor,sort_order) VALUES ('svc_consult','org_demo','Консультация','Первичная консультация специалиста',30,150000,1),('svc_session','org_demo','Основная услуга','Демонстрационная услуга на 60 минут',60,300000,2),('svc_extended','org_demo','Расширенная услуга','Продлённая сессия',90,450000,3);
+INSERT OR IGNORE INTO specialists (id,organization_id,name,bio,sort_order) VALUES ('sp_alex','org_demo','Александр','Специалист демонстрационной студии',1),('sp_maria','org_demo','Мария','Специалист демонстрационной студии',2);
+INSERT OR IGNORE INTO specialist_services (specialist_id,service_id) VALUES ('sp_alex','svc_consult'),('sp_alex','svc_session'),('sp_alex','svc_extended'),('sp_maria','svc_consult'),('sp_maria','svc_session'),('sp_maria','svc_extended');
+INSERT OR IGNORE INTO working_hours (organization_id,specialist_id,weekday,start_time,end_time,is_day_off) VALUES
+('org_demo','sp_alex',1,'10:00','19:00',0),('org_demo','sp_alex',2,'10:00','19:00',0),('org_demo','sp_alex',3,'10:00','19:00',0),('org_demo','sp_alex',4,'10:00','19:00',0),('org_demo','sp_alex',5,'10:00','19:00',0),('org_demo','sp_alex',6,'10:00','19:00',0),
+('org_demo','sp_maria',1,'10:00','19:00',0),('org_demo','sp_maria',2,'10:00','19:00',0),('org_demo','sp_maria',3,'10:00','19:00',0),('org_demo','sp_maria',4,'10:00','19:00',0),('org_demo','sp_maria',5,'10:00','19:00',0),('org_demo','sp_maria',6,'10:00','19:00',0);
