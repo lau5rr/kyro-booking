@@ -329,7 +329,7 @@ async function webhook(request, env) {
   const text=message.text || "";
   const appUrl=(env.PUBLIC_APP_URL || "https://kyro-booking.diniabariev.workers.dev")+"/"+(env.DEFAULT_ORGANIZATION || "demo");
   if (text.startsWith("/start owner_")) {
-    const raw=text.split(/\\s+/)[1]?.replace(/^owner_/,"") || "";
+    const raw=text.split(/\s+/)[1]?.replace(/^owner_/,"") || "";
     if (!/^[a-f0-9]{48}$/.test(raw)) {
       await telegramCall(env,"sendMessage",{chat_id:chatId,text:"Ссылка подключения некорректна или устарела. Попросите администратора создать новую."});
       return json({ok:true});
