@@ -349,8 +349,22 @@ async function webhook(request, env) {
     await telegramCall(env,"sendMessage",{chat_id:chatId,text:"Telegram подключён к "+orgRow.name+". Теперь сюда будут приходить уведомления о новых записях.",reply_markup:{inline_keyboard:[[{text:"Открыть панель бизнеса",web_app:{url:adminUrl}}]]}});
     return json({ok:true});
   }
-  if (text.startsWith("/start")) {
-    await telegramCall(env,"sendMessage",{chat_id:chatId,text:"KYRO BOOKING\n\nЗаписывайтесь онлайн — выберите услугу, специалиста и удобное время. Все свободные слоты актуальны.",reply_markup:{inline_keyboard:[[{text:"Открыть запись",web_app:{url:appUrl}}]]}});
+  if (text.startsWith("/admin")) {
+    if (message.chat.type !== "private" || !message.from?.id) {
+      await telegramCall(env,"sendMessage",{chat_id:chatId,text:"Откройте личный чат с ботом и отправьте /admin."});
+      return json({ok:true});
+    }
+    const owned=await env.DB.prepare("SELECT o.slug,o.name FROM admins a JOIN organizations o ON o.id=a.organization_id WHERE a.telegram_id=? AND a.role IN ('owner','admin') AND o.is_active=1 ORDER BY o.name").bind(String(message.from.id)).all();
+    if (!owned.results.length) {
+      await telegramCall(env,"sendMessage",{chat_id:chatId,text:"Ваш Telegram ещё не подключён к панели бизнеса. Откройте ссылку подключения, созданную в панели KYRO BOOKING, и нажмите Start."});
+      return json({ok:true});
+    }
+    for (const organization of owned.results) {
+      const adminUrl=(env.PUBLIC_APP_URL || "https://kyro-booking.diniabariev.workers.dev")+"/"+organization.slug+"/admin";
+      await telegramCall(env,"sendMessage",{chat_id:chatId,text:"Панель управления · "+organization.name,reply_markup:{inline_keyboard:[[{text:"Открыть панель бизнеса",web_app:{url:adminUrl}}]]}});
+    }
+  } else if (text.startsWith("/start")) {
+    await telegramCall(env,"sendMessage",{chat_id:chatId,text:"KYRO BOOKING\\n\\nЗаписывайтесь онлайн — выберите услугу, специалиста и удобное время. Все свободные слоты актуальны.",reply_markup:{inline_keyboard:[[{text:"Открыть запись",web_app:{url:appUrl}}]]}});
   } else {
     await telegramCall(env,"sendMessage",{chat_id:chatId,text:"Чтобы записаться или посмотреть свои визиты, нажмите кнопку ниже.",reply_markup:{inline_keyboard:[[{text:"Открыть запись",web_app:{url:appUrl}}]]}});
   }
@@ -397,7 +411,7 @@ export default {
         const info=await telegramCall(env,"getWebhookInfo",{});
         if (info.result?.url !== target) await telegramCall(env,"setWebhook",{url:target,secret_token:env.WEBHOOK_SECRET,allowed_updates:["message"]});
         await telegramCall(env,"setChatMenuButton",{menu_button:{type:"web_app",text:"Записаться",web_app:{url:(env.PUBLIC_APP_URL || "https://kyro-booking.diniabariev.workers.dev")+"/"+(env.DEFAULT_ORGANIZATION || "demo")}}});
-        await telegramCall(env,"setMyCommands",{commands:[{command:"start",description:"Открыть онлайн-запись"},{command:"bookings",description:"Мои записи"}]});
+        await telegramCall(env,"setMyCommands",{commands:[{command:"start",description:"Открыть онлайн-запись"},{command:"admin",description:"Панель управления бизнесом"},{command:"bookings",description:"Мои записи"}]});
       } catch (error) {
         console.error("Telegram webhook registration failed",error);
       }
