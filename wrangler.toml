@@ -12,4 +12,4 @@ crons = ["*/5 * * * *"]
 
 [vars]
 DEFAULT_ORGANIZATION = "demo"
-PUBLIC_APP_URL = "https://kyro-booking.pages.dev"
+PUBLIC_APP_URL = "https://kyro-booking.diniabariev.workers.dev"
