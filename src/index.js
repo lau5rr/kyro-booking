@@ -242,12 +242,17 @@ async function handleApi(request, env, url, slug) {
     const starts=body.date+"T"+body.time+":00",ends=endLocal.date+"T"+endLocal.time+":00";
     const changed=await env.DB.prepare("UPDATE bookings SET starts_at=?,ends_at=?,updated_at=datetime('now') WHERE id=? AND organization_id=? AND status IN ('pending','confirmed') AND NOT EXISTS (SELECT 1 FROM bookings other WHERE other.organization_id=? AND other.specialist_id=? AND other.id<>? AND other.status IN ('pending','confirmed') AND other.starts_at<? AND other.ends_at>?)").bind(starts,ends,bookingId,org.id,org.id,booking.specialist_id,bookingId,ends,starts).run();
     if(!changed.meta.changes)return bad("Это время только что заняли. Выберите другое.",409);
-    await env.DB.prepare("UPDATE notification_jobs SET status='cancelled' WHERE booking_id=? AND kind LIKE 'reminder_%' AND status='pending'").bind(bookingId).run();
     const reminder24=new Date(startInstant.getTime()-86400000),reminder2=new Date(startInstant.getTime()-7200000),sqlDate=d=>d.toISOString().slice(0,19).replace("T"," ");
     const jobs=[];
-    if(reminder24.getTime()>Date.now())jobs.push(env.DB.prepare("INSERT OR IGNORE INTO notification_jobs (id,organization_id,booking_id,kind,scheduled_at) VALUES (?,?,?,'reminder_24h',?)").bind(id(),org.id,bookingId,sqlDate(reminder24)));
-    if(reminder2.getTime()>Date.now())jobs.push(env.DB.prepare("INSERT OR IGNORE INTO notification_jobs (id,organization_id,booking_id,kind,scheduled_at) VALUES (?,?,?,'reminder_2h',?)").bind(id(),org.id,bookingId,sqlDate(reminder2)));
-    if(jobs.length)await env.DB.batch(jobs);
+    for(const [kind,when] of [["reminder_24h",reminder24],["reminder_2h",reminder2]]) {
+      if(when.getTime()>Date.now()) {
+        jobs.push(env.DB.prepare("UPDATE notification_jobs SET scheduled_at=?,status='pending',sent_at=NULL,attempts=0,last_error=NULL WHERE booking_id=? AND kind=?").bind(sqlDate(when),bookingId,kind));
+        jobs.push(env.DB.prepare("INSERT OR IGNORE INTO notification_jobs (id,organization_id,booking_id,kind,scheduled_at) VALUES (?,?,?,?,?)").bind(id(),org.id,bookingId,kind,sqlDate(when)));
+      } else {
+        jobs.push(env.DB.prepare("UPDATE notification_jobs SET status='cancelled' WHERE booking_id=? AND kind=? AND status='pending'").bind(bookingId,kind));
+      }
+    }
+    await env.DB.batch(jobs);
     await env.DB.prepare("INSERT INTO audit_log (organization_id,action,entity_type,entity_id,details_json) VALUES (?,'reschedule','booking',?,?)").bind(org.id,bookingId,JSON.stringify({starts_at:starts,ends_at:ends,actor:String(user.id)})).run();
     return json({ok:true,starts_at:starts,ends_at:ends});
   }
