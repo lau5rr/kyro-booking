@@ -9,7 +9,7 @@ function cors(response, request) {
   const headers = new Headers(response.headers);
   headers.set("access-control-allow-origin", origin);
   headers.set("vary", "Origin");
-  headers.set("access-control-allow-methods", "GET,POST,PUT,PATCH,OPTIONS");
+  headers.set("access-control-allow-methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
   headers.set("access-control-allow-headers", "content-type,authorization,x-telegram-init-data");
   return new Response(response.body, { status: response.status, headers });
 }
