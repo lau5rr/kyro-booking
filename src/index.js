@@ -363,7 +363,7 @@ async function webhook(request, env) {
       const adminUrl=(env.PUBLIC_APP_URL || "https://kyro-booking.diniabariev.workers.dev")+"/"+organization.slug+"/admin";
       await telegramCall(env,"sendMessage",{chat_id:chatId,text:"Панель управления · "+organization.name,reply_markup:{inline_keyboard:[[{text:"Открыть панель бизнеса",web_app:{url:adminUrl}}]]}});
     }
-  } else if (text.trim().split(/\\s+/)[0].split("@")[0] === "/bookings") {
+  } else if (text.trim().split(/\s+/)[0].split("@")[0] === "/bookings") {
     await telegramCall(env,"sendMessage",{chat_id:chatId,text:"Ваши записи находятся в личном кабинете. Откройте список ниже — там можно посмотреть детали и отменить будущую запись.",reply_markup:{inline_keyboard:[[{text:"Мои записи",web_app:{url:appUrl+"?view=bookings"}}]]}});
   } else if (text.startsWith("/start")) {
     await telegramCall(env,"sendMessage",{chat_id:chatId,text:"KYRO BOOKING\\n\\nЗаписывайтесь онлайн — выберите услугу, специалиста и удобное время. Все свободные слоты актуальны.",reply_markup:{inline_keyboard:[[{text:"Открыть запись",web_app:{url:appUrl}}]]}});
