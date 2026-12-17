@@ -1,77 +1,77 @@
 # KYRO BOOKING
 
-Мультитенантная система онлайн-записи для бизнеса: Telegram-бот, Telegram Mini App, API на Cloudflare Workers и Cloudflare D1.
+**Портфолио-проект KYRO** — демонстрация Telegram-бота и Mini App для онлайн-записи клиентов.
 
-## Уже заложено
+Это не готовая коробочная SaaS-платформа и не реальный бизнес. Проект показывает, какие решения наша студия может создавать для салонов, студий, частных специалистов и других компаний. Для каждого заказчика продукт адаптируется под его процессы, фирменный стиль и инфраструктуру.
 
-- Изоляция организаций через `organization_id`.
-- Услуги, специалисты и связь специалиста с услугами.
-- Рабочие часы, исключения, выходные и перерывы.
-- Клиенты и записи с проверкой пересечения интервалов.
-- Идемпотентность записи и очередь уведомлений.
-- API каталога, свободных слотов, создания/отмены записи и списка записей клиента.
-- Telegram webhook с кнопкой открытия Mini App.
-- Защищённый токеном административный endpoint для списка записей.
-- Демо-организация `demo` с примерами услуг и специалистов.
+## Демо
 
-## Стек
+- **Портфолио-страница:** https://kyro-booking.diniabariev.workers.dev/
+- **Клиентская запись:** https://kyro-booking.diniabariev.workers.dev/demo
+- **Административная панель:** https://kyro-booking.diniabariev.workers.dev/demo/admin
+- **Telegram-бот:** https://t.me/KYROBOOKINGbot
 
+В демо используются тестовые услуги, специалисты и записи. Не вводите реальные персональные или платёжные данные.
+
+## Возможности, которые демонстрирует проект
+
+### Клиентский интерфейс
+- Каталог услуг с ценой и продолжительностью.
+- Выбор специалиста.
+- Доступные слоты с учётом графика, перерывов, исключений и занятых записей.
+- Создание, просмотр, перенос и отмена записей.
+- Проверка Telegram Mini App initData на сервере.
+
+### Панель управления
+- Просмотр записей и изменение их статусов.
+- Добавление, редактирование и скрытие услуг.
+- Добавление, редактирование и отключение специалистов.
+- Настройка недельного графика.
+- Перерывы и исключения из расписания.
+- Список клиентов и базовые показатели.
+- Подключение Telegram владельца для уведомлений о новых записях.
+
+### Серверная часть
+- Cloudflare Workers + D1.
+- Разделение данных по организациям.
+- Проверка доступности слота на сервере и защита от пересекающихся записей.
+- Идемпотентность создания записи.
+- Очередь подтверждений и напоминаний с обработкой по Cron.
+- Аудит административных изменений.
+
+## Технологии
+
+- JavaScript ES Modules
+- Telegram Bot API и Telegram Web Apps
 - Cloudflare Workers
 - Cloudflare D1
-- Telegram Bot API / Telegram Web Apps
-- JavaScript ES Modules
+- Wrangler
 
-## Настройка
+## Структура
 
-1. Установить Node.js 20+.
-2. Выполнить `npm install`.
-3. Создать секреты:
-   ```bash
-   npx wrangler secret put BOT_TOKEN
-   npx wrangler secret put ADMIN_API_TOKEN
-   ```
-4. Проверить `wrangler.toml`: D1 database ID и имя Worker. Схема базы находится в `migrations/0001_initial.sql`, демо-данные — в `migrations/0002_demo_seed.sql`.
-5. Запустить локально: `npm run dev`.
-6. Развернуть: `npm run deploy`.
+- `src/index.js` — Worker, API, Telegram webhook и HTML-интерфейсы.
+- `migrations/` — SQL-схема и демонстрационные данные.
+- `wrangler.toml` — конфигурация Worker и D1.
 
-## Telegram
+## Локальный запуск
 
-Добавь `BOT_TOKEN` и собственный `WEBHOOK_SECRET` как Worker Secrets. Для `setWebhook` используй то же значение `WEBHOOK_SECRET`, что сохранено в Cloudflare.
+Требуется Node.js 20+.
 
-После настройки установить webhook:
 ```bash
-curl -X POST "https://api.telegram.org/bot$BOT_TOKEN/setWebhook" \
-  -d "url=https://kyro-booking.diniabariev.workers.dev/telegram/webhook" \\
-  -d "secret_token=$WEBHOOK_SECRET"
+npm install
+npx wrangler dev
 ```
 
-У BotFather нужно создать бота и включить Mini App. В текущем деплое интерфейс доступен по адресу `https://kyro-booking.diniabariev.workers.dev/demo`. Для webhook используй `WEBHOOK_SECRET` как `secret_token` при вызове `setWebhook` и сохрани тот же секрет в Cloudflare. Worker уже имеет Cron Trigger раз в 5 минут.
+Перед деплоем настройте D1 database ID и секреты в своём Cloudflare-аккаунте:
 
-## API
+```bash
+npx wrangler secret put BOT_TOKEN
+npx wrangler secret put WEBHOOK_SECRET
+npx wrangler secret put ADMIN_API_TOKEN
+```
 
-- `GET /health`
-- `GET /api/:organization/services`
-- `GET /api/:organization/specialists`
-- `GET /api/:organization/slots?service_id=...&specialist_id=...&date=YYYY-MM-DD`
-- `POST /api/:organization/bookings` (требует валидный Telegram Web App initData)
-- `GET /api/:organization/my-bookings` (требует валидный Telegram Web App initData)
-- `POST /api/:organization/bookings/:id/cancel` (требует валидный Telegram Web App initData)
-- `GET /api/:organization/admin/bookings` (Bearer ADMIN_API_TOKEN)
+Примените миграции к нужной D1 базе и настройте webhook Telegram на адрес своего Worker. Не добавляйте токены и секреты в Git.
 
-## Важно перед production
+## Важно
 
-- Указать реальные домены Mini App и webhook.
-- Добавить проверку Telegram initData и тесты безопасности для всех публичных сценариев.
-- Привязать реальные Telegram ID администраторов к организациям.
-- Проверить часовые пояса и расчёт времени для каждой организации на переходах летнего/зимнего времени.
-- Проверить отправку уведомлений на реальном Telegram-боте и настроить мониторинг ошибок доставки.
-- Расширить административную панель: редактирование услуг, сотрудников, графика, клиентов, статусов и статистики.
-- Уточнить применимые требования к хранению персональных данных и географии инфраструктуры для целевого рынка.
-
-Это рабочая основа проекта, не заявление о готовом production-релизе.
-
-
-## Административная панель
-
-Демо-панель: `https://kyro-booking.diniabariev.workers.dev/demo/admin`.
-Доступ защищён секретом Worker `ADMIN_API_TOKEN`. Панель показывает записи и сводные показатели, позволяет менять статусы, добавлять услуги и специалистов. Секрет не хранится в репозитории.
+Репозиторий и публичное демо предназначены для демонстрации инженерных возможностей. Перед использованием в реальном бизнесе необходимы отдельные проверка безопасности, тестирование сценариев на реальных Telegram-аккаунтах, настройка домена и политик обработки персональных данных, резервное копирование и мониторинг.
