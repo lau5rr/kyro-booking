@@ -167,7 +167,7 @@ $("book").onclick=async()=>{if(!state.slot)return;if(!initData){message("Отк�
 async function showMyBookings(){if(!initData){message("Список записей доступен после открытия через Telegram.",true);return}try{const r=await api("my-bookings");$("bookings").innerHTML="";if(!r.bookings.length)$("bookings").textContent="Пока нет записей.";r.bookings.forEach(x=>{const el=document.createElement("div");el.className="booking";const strong=document.createElement("strong"),p=document.createElement("p");strong.textContent=x.service_name+" · "+x.specialist_name;p.textContent=x.starts_at.replace("T"," ").slice(0,16)+" · "+x.status;el.append(strong,p);if(x.status==="confirmed"||x.status==="pending"){const cancel=document.createElement("button");cancel.className="secondary";cancel.textContent="Отменить запись";cancel.onclick=async()=>{cancel.disabled=true;try{await api("bookings/"+encodeURIComponent(x.id)+"/cancel",{method:"POST"});message("Запись отменена.");await showMyBookings()}catch(e){message(e.message,true);cancel.disabled=false}};el.append(cancel)}$("bookings").append(el)});$("myList").classList.remove("hidden")}catch(e){message(e.message,true)}}
 $("myBookings").onclick=showMyBookings;
 async function init(){try{const [s,p]=await Promise.all([api("services"),api("specialists")]);$("orgName").textContent=s.organization.name;render($("services"),s.services,"service");render($("specialists"),p.specialists,"specialist");if(!s.services.length||!p.specialists.length)message("Организация пока не настроила услуги или специалистов.",true)}catch(e){message(e.message,true)}}
-init();
+init();if(new URLSearchParams(location.search).get("view")==="bookings")showMyBookings();
 })();
 </script></body></html>`;
 }
@@ -363,6 +363,8 @@ async function webhook(request, env) {
       const adminUrl=(env.PUBLIC_APP_URL || "https://kyro-booking.diniabariev.workers.dev")+"/"+organization.slug+"/admin";
       await telegramCall(env,"sendMessage",{chat_id:chatId,text:"Панель управления · "+organization.name,reply_markup:{inline_keyboard:[[{text:"Открыть панель бизнеса",web_app:{url:adminUrl}}]]}});
     }
+  } else if (text.trim().split(/\\s+/)[0].split("@")[0] === "/bookings") {
+    await telegramCall(env,"sendMessage",{chat_id:chatId,text:"Ваши записи находятся в личном кабинете. Откройте список ниже — там можно посмотреть детали и отменить будущую запись.",reply_markup:{inline_keyboard:[[{text:"Мои записи",web_app:{url:appUrl+"?view=bookings"}}]]}});
   } else if (text.startsWith("/start")) {
     await telegramCall(env,"sendMessage",{chat_id:chatId,text:"KYRO BOOKING\\n\\nЗаписывайтесь онлайн — выберите услугу, специалиста и удобное время. Все свободные слоты актуальны.",reply_markup:{inline_keyboard:[[{text:"Открыть запись",web_app:{url:appUrl}}]]}});
   } else {
