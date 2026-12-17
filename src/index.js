@@ -274,7 +274,7 @@ async function handleApi(request, env, url, slug) {
   }
   if (path.startsWith("admin/")) {
     const token=request.headers.get("authorization") || "";
-    let allowed=!!env.ADMIN_API_TOKEN && token === "Bearer "+env.ADMIN_API_TOKEN;
+    let allowed=!!env.ADMIN_API_TOKEN && token === "Bearer "+env.ADMIN_API_TOKEN && org.slug === (env.DEFAULT_ORGANIZATION || "demo");
     if (!allowed) {
       const actor=await telegramUser(request,env);
       if (actor?.id) {
