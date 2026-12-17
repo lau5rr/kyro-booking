@@ -528,7 +528,8 @@ export default {
           return json({ok:false,stage:"telegram_auth_or_api",message:String(error).slice(0,300)},502);
         }
       }
-      if (url.pathname==="/" && request.method==="GET") response=new Response(portfolioHtml(),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});\n      else if (url.pathname==="/health") response=json({ok:true,service:"KYRO BOOKING",version:"0.1.0"});
+      if (url.pathname==="/" && request.method==="GET") response=new Response(portfolioHtml(),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
+      else if (url.pathname==="/health") response=json({ok:true,service:"KYRO BOOKING",version:"0.1.0"});
       else if (pathParts.length === 2 && pathParts[1] === "admin" && /^[a-z0-9-]+$/.test(pathParts[0])) response=new Response(adminHtml(pathParts[0]),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
       else if (pathParts.length === 1 && /^[a-z0-9-]+$/.test(pathParts[0])) response=new Response(appHtml(pathParts[0]),{headers:{"content-type":"text/html; charset=utf-8","cache-control":"no-store"}});
       else if (url.pathname==="/telegram/webhook" && request.method==="POST") response=await webhook(request,env);
