@@ -9,7 +9,7 @@ function cors(response, request) {
   const headers = new Headers(response.headers);
   headers.set("access-control-allow-origin", origin);
   headers.set("vary", "Origin");
-  headers.set("access-control-allow-methods", "GET,POST,PATCH,OPTIONS");
+  headers.set("access-control-allow-methods", "GET,POST,PUT,PATCH,OPTIONS");
   headers.set("access-control-allow-headers", "content-type,authorization,x-telegram-init-data");
   return new Response(response.body, { status: response.status, headers });
 }
@@ -68,7 +68,8 @@ async function telegramUser(request, env) {
   for (let i = 0; i < expected.length; i++) mismatch |= expected.charCodeAt(i) ^ hash.charCodeAt(i);
   if (mismatch !== 0) return null;
   const authDate = Number(params.get("auth_date") || 0);
-  if (!authDate || Date.now() / 1000 - authDate > 86400) return null;
+  const nowSeconds = Date.now() / 1000;
+  if (!authDate || authDate > nowSeconds + 300 || nowSeconds - authDate > 86400) return null;
   try { return JSON.parse(params.get("user") || "null"); } catch { return null; }
 }
 async function slotsFor(db, org, serviceId, specialistId, date) {
